@@ -21,6 +21,7 @@ pipelines/
 └── epi_linelist_pipeline/
     ├── 1-fit_delay_distributions.R # delay intervals + lognormal/gamma distribution fits (epidist/cmdstanr)
     ├── 2-date_imputation.R         # imputes missing/out-of-range onset dates by sampling step 1's best-fit delay distribution
+    ├── 2b-assign-lab-codes.R       # infers a lab code for AUT/blank lab_name rows from assets/maps/lab_identifier_maps.csv; keeps the reported value in original_lab_name
     ├── 3-aggregate-linelist.R      # status + rolling positivity aggregation (national/province/health-zone), lab positivity table
     ├── 4-make-dashboard-plots.R    # ggplot2 SVGs + outputs/manifest.json (see "Automatic runs (CI)" below)
     ├── 5-map-residence-health-areas.R      # also sources 8- internally -- manual only, not run by CI (see below)
@@ -65,6 +66,7 @@ From this repo's root, with `BDBV2026-Processed_Sensitive_Data` cloned as a sibl
 ```bash
 Rscript pipelines/epi_linelist_pipeline/1-fit_delay_distributions.R
 Rscript pipelines/epi_linelist_pipeline/2-date_imputation.R
+Rscript pipelines/epi_linelist_pipeline/2b-assign-lab-codes.R         # needs assets/maps/lab_identifier_maps.csv; rewrites step 2's output with the new lab_name
 Rscript pipelines/epi_linelist_pipeline/3-aggregate-linelist.R
 Rscript pipelines/epi_linelist_pipeline/4-make-dashboard-plots.R
 Rscript pipelines/epi_linelist_pipeline/5-map-residence-health-areas.R   # manual only -- also runs 8-residence-vs-alert-report.R
@@ -88,6 +90,16 @@ Rscript pipelines/contact_tracing_pipeline/3-pairs-plots.R                  # gg
 ```
 
 Where duplicate records disagree, all distinct values are kept, sorted and joined with `/`. Imputed onset dates are filled only if the epi pipeline's step 2 has run for the same date.
+
+## Presentation plots pipeline
+
+`pipelines/presentation_plots/` (manual only, not run by CI). Builds slide-ready figures from outputs the epi linelist pipeline has already written, in the dashboard's plot style. It writes only to `outputs/YYYY-MM-DD/presentation_plots/` and never touches `outputs/manifest.json`, so it can't trigger a dashboard rebuild. Run steps 2, 3 and 9 for the same date first; pin a date with `EPI_PIPELINE_DATE`.
+
+```bash
+Rscript pipelines/presentation_plots/1-make-presentation-plots.R   # Figures 1 and 3: fig1_overview / fig3_reporting_completeness, each as .png/.svg, grey and _white
+```
+
+Figure 1 has three rows: **A** national cumulative deaths beside daily confirmed cases by onset (observed + imputed) per province, stacked by health zone; **B** samples tested and 5-day rolling positivity for the three labs with the highest positivity over the last 14 days; **C** age-sex pyramid beside the length-of-stay distribution (alive vs dead at sampling). Figure 3 (needs step 6) has two panels: the national epidemic curve as seen in successive past exports (left), and the median % of eventual confirmed cases reported by days since onset, national in grey (solid) and each province in colour (dotted), with 10th-90th percentile ribbons (right). Row C of Figure 1 reads step 9's tables, so counts under `clinical.min_cell_count` stay hidden. Panel caps and the lab-ranking rule are constants at the top of the script.
 
 ## Automatic runs (CI)
 

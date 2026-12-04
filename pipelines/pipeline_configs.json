@@ -7,6 +7,7 @@
       "steps": {
         "1_fit_delay_distributions": "pipelines/epi_linelist_pipeline/1-fit_delay_distributions.R",
         "2_date_imputation": "pipelines/epi_linelist_pipeline/2-date_imputation.R",
+        "2b_assign_lab_codes": "pipelines/epi_linelist_pipeline/2b-assign-lab-codes.R",
         "3_aggregate": "pipelines/epi_linelist_pipeline/3-aggregate-linelist.R",
         "4_dashboard_plots": "pipelines/epi_linelist_pipeline/4-make-dashboard-plots.R",
         "5_map_residence_health_areas": "pipelines/epi_linelist_pipeline/5-map-residence-health-areas.R",
