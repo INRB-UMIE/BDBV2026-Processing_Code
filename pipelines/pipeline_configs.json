@@ -138,6 +138,12 @@
         "min_reference_cases": 100
       }
     },
+    "health_area_matching": {
+      "_comment": "Step 2c (2c-match-health-areas.R). reference_map = assets/maps/<name>.csv, the shapefile's health areas (province, health_zone, health_area, as_uid, ...), made by step 2c itself from the shapefile in BDBV_AREA_SHP if the file is missing. Aliases (hand-checked name fixes) come from health_area_aliases.csv, found via BDBV_HEALTH_AREA_ALIASES or BDBV2026-Data/data/: columns observed_name, canonical_nom, and optionally province, health_zone, confirmed, canonical_zone (only for a deliberate cross-zone rule). facility_pattern = case-insensitive-by-construction regex on the cleaned (lowercase, ASCII) reported name for treatment centres / points of entry / hospitals, which are not health areas; exact and alias matches are tried before it. min_similarity_for_suggestion = how close (0-1) a name in the same zone must be to be offered as a suggestion in health_area_unmatched.csv; suggestions are never applied.",
+      "reference_map": "health_area_reference",
+      "facility_pattern": "\\b(cte|ctu|cts|poc|poe|police|frontiere|hgr|istm|prison)\\b|point d entree",
+      "min_similarity_for_suggestion": 0.8
+    },
     "clinical": {
       "_comment": "Config for 9-clinical-aggregates.R: summary tables for the dashboard's Clinical Symptoms tab, written to outputs/<DATE>/clinical/. Confirmed cases only. Every count from 1 to min_cell_count - 1 is suppressed (written as NA with suppressed = TRUE, and any percentage or median built on it is dropped) because these tables are published on the public dashboard. Provinces need min_province_cases confirmed cases to get their own tables. Hospital stays and onset-to-admission delays outside [0, max_delay_days] are left out. symptom_age_groups / pyramid_age_band_years set the age groupings; los_bins the length-of-stay histogram bins (lower bounds, days). Keep them equal width so bar heights compare fairly; the last bin runs up to max_delay_days and the dashboard says so.",
       "classification": "confirmed_case",

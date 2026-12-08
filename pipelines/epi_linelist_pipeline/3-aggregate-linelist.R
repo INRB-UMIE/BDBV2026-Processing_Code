@@ -5,7 +5,9 @@
 #     confirmed_case/not_a_case/probable_case/suspected_case), at national,
 #     province, health-zone and health-area spatial scales (one long table, a
 #     "spatial_scale" column plus NA placeholders distinguish the scales;
-#     health-area rows also carry health_zone, as area names repeat across zones)
+#     health-area rows also carry health_zone, as area names repeat across zones;
+#     health-area rows use the shapefile's area from step 2c, with rows it could
+#     not match as one NA health_area group per zone)
 #   - Writes status_aggregated_positives_only.csv: same table with only
 #     confirmed_case counts (non-positive classifications dropped)
 #   - Writes cumulative_positive_deaths.csv: daily and cumulative counts of
@@ -61,6 +63,29 @@ processed_dhis2_linelist <- load_linelist_properly(file.path(epi_outputs_dir, "d
 processed_dhis2_linelist$date_of_symptom_onset_imputed <- as.Date(processed_dhis2_linelist$date_of_symptom_onset_imputed)
 message("  Loaded linelist file, ", nrow(processed_dhis2_linelist), " rows")
 
+# Health-area-level tables use the shapefile's health area from step 2c (health_zone_shp / health_area_shp)
+# instead of the reported name, so spelling variants merge and the names match the shapefile. Rows step 2c could
+# not match to an area (facilities, unmatched names) have health_area = NA and form one group per zone, so the
+# impact of the unmatched stays visible. health_zone keeps the reported spelling unless the matched area is in a
+# different zone (a deliberate cross-zone alias rule), when it becomes the matched area's zone. National,
+# province and health-zone tables always use the reported health_zone. If step 2c has not run, the reported
+# names are used, as before.
+norm_zone_name <- function(x) {
+  x <- sub("[[:space:]]*\\(.*\\)[[:space:]]*$", "", as.character(x))
+  x <- iconv(x, from = "UTF-8", to = "ASCII//TRANSLIT")
+  tolower(gsub("[^[:alnum:]]", "", x))
+}
+use_shapefile_health_area <- function(d) {
+  if (!all(c("health_zone_shp", "health_area_shp") %in% names(d))) return(d)
+  d |>
+    dplyr::mutate(
+      health_zone = dplyr::if_else(!is.na(health_zone_shp) & !is.na(health_zone) &
+                                     norm_zone_name(health_zone_shp) != norm_zone_name(health_zone),
+                                   health_zone_shp, health_zone),
+      health_area = health_area_shp
+    )
+}
+
 # --------------------------- Status Aggregation ------------------------------
 message("")
 message("B. STATUS AGGREGATION")
@@ -108,6 +133,7 @@ healthzone_status <- linelist_status_base |>
 # more than one health zone), so health_zone is kept alongside health_area to
 # disambiguate. Other scales get health_area = NA via bind_rows().
 healtharea_status <- linelist_status_base |>
+  use_shapefile_health_area() |>
   dplyr::group_by(country, health_zone, health_area, date_of_symptom_onset_imputed, onset_date_was_imputed, final_mve_case_classification) |>
   dplyr::mutate(n = n()) |>
   dplyr::select(country, health_zone, health_area, date_of_symptom_onset_imputed, onset_date_was_imputed, final_mve_case_classification, n) |>
@@ -204,6 +230,7 @@ healthzone_deaths <- deaths_base |>
   dplyr::mutate(spatial_scale = "healthzone", province = NA_character_)
 
 healtharea_deaths <- deaths_base |>
+  use_shapefile_health_area() |>
   dplyr::group_by(country, health_zone, health_area, date_of_symptom_onset_imputed) |>
   dplyr::summarise(daily_deaths = dplyr::n(), .groups = "drop") |>
   dplyr::arrange(health_zone, health_area, date_of_symptom_onset_imputed) |>
@@ -302,6 +329,7 @@ if ("lab_analysis_date" %in% names(processed_dhis2_linelist)) {
   # Same >10-sample threshold as the other scales, applied per (health_zone,
   # health_area) since health area names aren't unique across zones.
   healtharea_positivity <- positivity_base |>
+    use_shapefile_health_area() |>
     dplyr::group_by(health_zone, health_area) |>
     dplyr::mutate(total_samples_analysed = n()) |>
     dplyr::filter(total_samples_analysed > 10) |>

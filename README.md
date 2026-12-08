@@ -22,13 +22,15 @@ pipelines/
     ├── 1-fit_delay_distributions.R # delay intervals + lognormal/gamma distribution fits (epidist/cmdstanr)
     ├── 2-date_imputation.R         # imputes missing/out-of-range onset dates by sampling step 1's best-fit delay distribution
     ├── 2b-assign-lab-codes.R       # infers a lab code for AUT/blank lab_name rows from assets/maps/lab_identifier_maps.csv; keeps the reported value in original_lab_name
+    ├── 2c-match-health-areas.R     # matches each row's reported health area to the shapefile's (assets/maps/health_area_reference.csv + health_area_aliases.csv); adds health_zone_shp / health_area_shp / health_area_id / health_area_match, leaves health_area unchanged
     ├── 3-aggregate-linelist.R      # status + rolling positivity aggregation (national/province/health-zone), lab positivity table
-    ├── 4-make-dashboard-plots.R    # ggplot2 SVGs + outputs/manifest.json (see "Automatic runs (CI)" below)
+    ├── 4-make-dashboard-plots.R    # ggplot2 SVGs (manual only; no longer run in CI)
     ├── 5-map-residence-health-areas.R      # also sources 8- internally -- manual only, not run by CI (see below)
     ├── 6-reporting-backfill.R              # how complete recent daily counts are, from past exports; updates outputs/across_exports/ -- run by CI
     ├── 7-nowcasting_prep.R                 # manual only, not run by CI
     ├── 8-residence-vs-alert-report.R       # manual only, not run by CI (normally run via step 5)
     ├── 9-clinical-aggregates.R             # summary tables for the dashboard's Clinical Symptoms tab (outputs/<DATE>/clinical/) -- run by CI
+    ├── 10-write-dashboard-manifest.R      # writes outputs/manifest.json (date pointer; triggers dashboard rebuild) -- always last, run by CI
     ├── summary-report.Rmd                  # PDF summary of steps 1-4 (writes 8-summary-report.pdf) -- run by CI
     └── qc_codes.csv
 ```
@@ -67,6 +69,7 @@ From this repo's root, with `BDBV2026-Processed_Sensitive_Data` cloned as a sibl
 Rscript pipelines/epi_linelist_pipeline/1-fit_delay_distributions.R
 Rscript pipelines/epi_linelist_pipeline/2-date_imputation.R
 Rscript pipelines/epi_linelist_pipeline/2b-assign-lab-codes.R         # needs assets/maps/lab_identifier_maps.csv; rewrites step 2's output with the new lab_name
+Rscript pipelines/epi_linelist_pipeline/2c-match-health-areas.R       # needs assets/maps/health_area_reference.csv (and optionally health_area_aliases.csv); adds health_zone_shp / health_area_shp / _id / _match to step 2's output
 Rscript pipelines/epi_linelist_pipeline/3-aggregate-linelist.R
 Rscript pipelines/epi_linelist_pipeline/4-make-dashboard-plots.R
 Rscript pipelines/epi_linelist_pipeline/5-map-residence-health-areas.R   # manual only -- also runs 8-residence-vs-alert-report.R
@@ -78,6 +81,10 @@ Rscript pipelines/epi_linelist_pipeline/9-clinical-aggregates.R          # needs
 Each script resolves the latest synced `data/YYYY-MM-DD/dhis2_processed_linelist_ctsafe.csv` in the data repo automatically -- or a specific date instead, by setting an `EPI_PIPELINE_DATE` (YYYY-MM-DD) environment variable before running any step (e.g. to keep working against yesterday's sync while a newer one is still being checked, or to reproduce a past run). Every step sources `0-setup.R` first, so the override applies uniformly whichever step you start from.
 
 Step 4 depends on step 3's output files existing on disk (`status_aggregated.csv`, `rolling_positivity.csv`, `lab_positivity_aggregated.csv`), and step 7 depends on step 1's (`delay_distributions/dhis2_linelist_with_delays.csv`), so run them in that order. Step 6 needs step 3's `status_aggregated.csv` for this run's date (plus every earlier `outputs/<DATE>/` folder it can find, to compare against). Steps 5, 7 and 8 currently have to be run manually (see "Automatic runs (CI)" below) -- note step 7 (nowcasting prep) itself runs after steps 4-6 rather than before, so those steps fall back to a static config default rather than step 7's freshly-computed run metadata when its output isn't there yet; if that ever matters, step 7 may need to move earlier instead.
+
+## Health area matching (step 2c)
+
+Health area names in the linelist are free text, so many do not match the shapefile (spelling, treatment centres entered as areas, areas missing from the shapefile). Step 2c matches each row's reported (province, health zone, health area) to a reference list of the shapefile's areas, within the same zone, ignoring case, accents and punctuation. It adds `health_zone_shp` (the zone of the matched area), `health_area_shp` (the shapefile's name), `health_area_id` (its `as_uid`) and `health_area_match` (`exact`, `exact_ambiguous`, `alias`, `facility`, `unmatched`, `no_area_name`) and **never changes `health_area`**, so step 3's aggregates are unaffected. Names that differ in spelling are only ever fixed through the hand-checked `health_area_aliases.csv` (columns `observed_name`, `canonical_nom`, and optionally `province`, `health_zone`, `confirmed`, `canonical_zone`; a rule only applies if `canonical_nom` is an area of the row's own province and zone, a row that fills in `canonical_zone` is a deliberate cross-zone rule, and a row with `confirmed` set to anything but blank or `yes` is ignored); close names are listed as suggestions in `outputs/<DATE>/health_area_unmatched.csv`, never applied. The same check is run on the health areas in `lab_location_map.csv` (`lab_map_area_check.csv`). The reference list lives in the data repo's `assets/maps/`; if `health_area_reference.csv` does not exist, step 2c makes it itself from the health-area shapefile named in the `BDBV_AREA_SHP` environment variable (needs the `sf` package; delete the CSV to rebuild it). Step 2c also runs automatically in CI, in order between 2b and 3, as its own non-blocking step (a failure there does not stop the run). Step 3 uses `health_zone_shp` / `health_area_shp` for its health-area-level tables (status, deaths, positivity) so spelling variants merge and names match the shapefile; rows 2c could not match form one `NA` health area per zone, which keeps the impact of the unmatched visible. Positivity drops that `NA` group. If 2c has not run, step 3 uses the reported names. Zone, province and national tables always use the reported `health_zone`. In CI the alias file is read from a checkout of the public `BDBV2026-Data` repo (`BDBV_PUBLIC_DATA`), and `health_area_reference.csv` must be committed in the data repo's `assets/maps/`.
 
 ## Contact tracing pipeline
 
@@ -103,13 +110,13 @@ Figure 1 has three rows: **A** national cumulative deaths beside daily confirmed
 
 ## Automatic runs (CI)
 
-`BDBV2026-Processed_Sensitive_Data`'s `.github/workflows/run-processing-code-pipeline.yml` runs **steps 1-4, step 6, step 9 and the summary report** automatically, on every push there that adds a new `data/*/dhis2_processed_linelist_ctsafe.csv` (i.e. every ctsafe sync from `BDBV2026-Linelist_Processing`). It checks out this repo, sets `BDBV_DATA_ROOT` explicitly (since CI checkouts aren't literal sibling folders), runs steps 1-4, then step 6 (allowed to fail without blocking the rest, as its outputs are diagnostic only), then step 9 (clinical tables for the dashboard, likewise allowed to fail), then renders the summary report, and commits the results back to the data repo. Steps 5, 7 and 8 (residence mapping, nowcasting prep, residence-vs-alert reporting) are deliberately not part of this automatic run yet -- run them manually as above, or extend the workflow if/when that changes.
+`BDBV2026-Processed_Sensitive_Data`'s `.github/workflows/run-processing-code-pipeline.yml` runs **steps 1-4 (with 2b and 2c between 2 and 3), step 6, step 9 and the summary report** automatically, on every push there that adds a new `data/*/dhis2_processed_linelist_ctsafe.csv` (i.e. every ctsafe sync from `BDBV2026-Linelist_Processing`). It checks out this repo, sets `BDBV_DATA_ROOT` explicitly (since CI checkouts aren't literal sibling folders), runs steps 1-4, then step 6 (allowed to fail without blocking the rest, as its outputs are diagnostic only), then step 9 (clinical tables for the dashboard, likewise allowed to fail), then renders the summary report, and commits the results back to the data repo. Steps 5, 7 and 8 (residence mapping, nowcasting prep, residence-vs-alert reporting) are deliberately not part of this automatic run yet -- run them manually as above, or extend the workflow if/when that changes.
 
 The same workflow can also be triggered manually (Actions -> "Run Processing_Code pipeline" -> Run workflow) with an optional `pipeline_date` input, which sets `EPI_PIPELINE_DATE` for that run -- leave it blank to use the latest synced date, as usual. The `not_a_case` delay distribution fits in step 1 are **skipped by default** (on push-triggered runs and local runs alike) for speed; the `cases` fits used for date imputation always run. To fit `not_a_case` too, set `SKIP_NOT_A_CASE_DELAY_FIT=false` locally, or untick the `skip_not_a_case_delay_fit` checkbox on a manual run.
 
 Step 1 also excludes delays longer than `nowcasting.delay.max_days` (60 days) from the fits, and sets the number of parallel fit workers from the machine's core count (`delay_distribution_fit.fit_workers` in `pipeline_configs.json` is only an upper cap; `N_CORES_OVERRIDE` overrides the detected core count).
 
-Step 4 also writes a single stable `outputs/manifest.json` (overwritten every run with that run's date and dashboard-plot file locations) -- that file changing is what triggers `trigger-dashboard-rebuild.yml`, which in turn notifies `BDBV2026-Epidemic_Dashboard` to rebuild.
+Step 10 (`10-write-dashboard-manifest.R`) always runs last and writes a single stable `outputs/manifest.json` (overwritten every run with that run's date, a `generated_at` timestamp, the chart series colours and the incomplete-reporting window) -- that file changing is what triggers `trigger-dashboard-rebuild.yml`, which in turn notifies `BDBV2026-Epidemic_Dashboard` to rebuild. Step 4 is no longer run in CI; if run by hand it still rewrites the manifest with plot paths added.
 
 ## License
 
