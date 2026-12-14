@@ -657,6 +657,8 @@ pc_nm_add <- function(node_a, node_b, link_type, link_score, name_weight,
 }
 
 # ---- fuzzy links between two populations ------------------------------------
+PC_ZONE_GATE <- zone_gate_load()
+
 pc_link <- function(A, B, type_a, type_b, link_type) {
   if (is.null(A) || is.null(B) || !nrow(A) || !nrow(B)) return(0L)
   tok_a <- pc_tokens(A$name); tok_b <- pc_tokens(B$name)
@@ -682,11 +684,25 @@ pc_link <- function(A, B, type_a, type_b, link_type) {
     }
   }
   n_added <- 0L
+  # Health-zone distance gate. Contact -> linelist only: a source case's zone
+  # is the CONTACT's zone, so it says nothing about where the case is.
+  use_zone_gate <- !is.null(PC_ZONE_GATE) && link_type == "contact_to_linelist"
+  if (use_zone_gate) {
+    zi_a <- zone_gate_index(PC_ZONE_GATE, A$zone, paste0(link_type, " A"))
+    zi_b <- zone_gate_index(PC_ZONE_GATE, B$zone, paste0(link_type, " B"))
+  }
+  n_zone_dropped <- 0L
   for (i in seq_len(nrow(A))) {
     ta <- unique(tok_a[[i]])
     if (!length(ta)) next
     cand <- unique(unlist(lapply(ta, function(t) tok2b[[t]]), use.names = FALSE))
     if (!length(cand)) next
+    if (use_zone_gate) {
+      zk <- zone_gate_pass(PC_ZONE_GATE, rep(zi_a[i], length(cand)), zi_b[cand])
+      n_zone_dropped <- n_zone_dropped + sum(!zk)
+      cand <- cand[zk]
+      if (!length(cand)) next
+    }
     for (j in cand) {
       d <- stringdist::stringdist(srt_a[i], srt_b[j], method = "jw", p = 0.1)
       if (is.na(d) || d > PC_GLOBAL_MAX_DIST) next
@@ -729,6 +745,9 @@ pc_link <- function(A, B, type_a, type_b, link_type) {
       n_added <- n_added + 1L
     }
   }
+  if (use_zone_gate)
+    pclog("    ", link_type, ": ", n_zone_dropped, " candidate pair(s) skipped, ",
+          "zones more than ", PC_ZONE_GATE$max_km, " km apart")
   n_added
 }
 

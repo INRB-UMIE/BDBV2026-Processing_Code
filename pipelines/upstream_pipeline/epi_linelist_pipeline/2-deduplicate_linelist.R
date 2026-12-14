@@ -324,6 +324,9 @@ get_col <- function(nm, default = NA_character_) {
 nm_raw   <- get_col("name")
 prov     <- dedup_normalize_key(get_col("province"))
 hzone    <- dedup_normalize_key(get_col("health_zone"))
+# Health-zone distance gate (matching.zone_gate in pipeline_configs.json).
+ZONE_GATE <- zone_gate_load()
+hz_idx    <- zone_gate_index(ZONE_GATE, get_col("health_zone"), "linelist")
 harea    <- dedup_normalize_key(get_col("health_area"))
 # NA must become "" here, not stay NA: nzchar(NA) is TRUE and NA == NA is NA,
 # so an NA sex would make c_sex (and therefore the whole corroborator count)
@@ -544,6 +547,11 @@ gate_chunk <- function(pm) {
   pm <- pm[first, , drop = FALSE]
   key <- key[first]
   a <- pm[, 1]; b <- pm[, 2]
+  if (!is.null(ZONE_GATE)) {
+    zk <- zone_gate_pass(ZONE_GATE, hz_idx[a], hz_idx[b])
+    gate_state$n_zone_dropped <- gate_state$n_zone_dropped + sum(!zk)
+    a <- a[zk]; b <- b[zk]; key <- key[zk]
+  }
   d_concat <- stringdist::stringdist(nm_concat[a], nm_concat[b], method = "jw", p = 0.1)
   d_sorted <- stringdist::stringdist(nm_sorted[a], nm_sorted[b], method = "jw", p = 0.1)
   g <- pmin(d_concat, d_sorted, na.rm = TRUE)
@@ -554,6 +562,7 @@ gate_chunk <- function(pm) {
 gate_state <- new.env()
 gate_state$kept <- list()
 gate_state$n_compared <- 0
+gate_state$n_zone_dropped <- 0
 gate_add <- function(pm) {
   r <- gate_chunk(pm)
   if (is.null(r)) return(invisible())
@@ -589,6 +598,9 @@ for (gi in seq_along(groups)) {
 }
 if (length(pending)) { gate_add(do.call(rbind, pending)); pending <- list() }
 rm(groups, pending); invisible(gc())
+if (!is.null(ZONE_GATE))
+  dlog("  Zone distance gate: ", format(gate_state$n_zone_dropped, big.mark = ","),
+       " candidate pair(s) skipped, zones more than ", ZONE_GATE$max_km, " km apart")
 
 kept <- gate_state$kept
 if (!length(kept)) {

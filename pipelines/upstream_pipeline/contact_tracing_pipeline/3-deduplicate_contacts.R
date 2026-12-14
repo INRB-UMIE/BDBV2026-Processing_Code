@@ -595,6 +595,18 @@ if (is.null(pop) || !nrow(pop)) {
          nrow(pair_mat), "  (all possible pairs would be ",
          format(choose(nrow(pop), 2), big.mark = ",", scientific = FALSE), ")")
 
+  # Health-zone distance gate (matching.zone_gate in pipeline_configs.json).
+  # Pass 1 only: pass 2 compares source cases, whose zone is the contact's.
+  ctd_zone_gate <- zone_gate_load()
+  if (!is.null(ctd_zone_gate) && nrow(pair_mat)) {
+    zi <- zone_gate_index(ctd_zone_gate, pop$health_zone, "contacts")
+    zk <- zone_gate_pass(ctd_zone_gate, zi[pair_mat[, 1L]], zi[pair_mat[, 2L]])
+    ctdlog("    Zone distance gate: ", sum(!zk), " of ", length(zk),
+           " candidate pair(s) skipped, zones more than ",
+           ctd_zone_gate$max_km, " km apart")
+    pair_mat <- pair_mat[zk, , drop = FALSE]
+  }
+
   rows <- list()
   nm_rows_c <- list()   # near misses, pass 1
   if (nrow(pair_mat)) {

@@ -554,6 +554,104 @@ match_params_json <- function() {
 
 
 # -----------------------------
+# Health-zone distance gate
+# -----------------------------
+# A pair of records is compared only if their health zones are within
+# matching.zone_gate.max_km of each other, from the matrix named in
+# matching.zone_gate.matrix_file. The reasoning and the exceptions (blank or
+# unknown zone => always compared; source cases are not gated) are in the
+# comment on that block in pipeline_configs.json.
+#
+#   gate <- zone_gate_load()                    # NULL = gate off
+#   zi   <- zone_gate_index(gate, zones, "x")   # one integer per record
+#   keep <- zone_gate_pass(gate, zi[a], zi[b])  # TRUE = go on and compare
+#
+# Names are matched on zone_key() (lower case, accents and punctuation gone),
+# so "Nyankunde" and "NYANKUNDE" are the same zone.
+
+zone_key <- function(x) {
+  x <- tolower(trimws(name_translit_ascii(as.character(x))))
+  x <- gsub("[^a-z0-9]", "", x)
+  x[is.na(x) | !nzchar(x)] <- NA_character_
+  x
+}
+
+zone_gate_load <- function() {
+  say <- function(...) message("  [zone gate] ", ...)
+  zg <- pipeline_configs$matching$zone_gate
+  max_km <- if (is.null(zg$max_km)) 0 else suppressWarnings(as.numeric(zg$max_km))
+  if (length(max_km) != 1L || is.na(max_km) || max_km <= 0) {
+    say("off (zone_gate.max_km is 0 or not set)")
+    return(NULL)
+  }
+  rel <- zg$matrix_file
+  if (is.null(rel) || !nzchar(rel)) rel <- "data/geo/osrm__road_distance__static.matrix.csv"
+  path <- file.path(repo_root, rel)
+  if (!file.exists(path)) {
+    say("OFF: no distance matrix at ", rel, " -- every pair is compared")
+    return(NULL)
+  }
+  m <- utils::read.csv(path, check.names = FALSE, stringsAsFactors = FALSE,
+                       colClasses = "character", na.strings = c("", "NA"))
+  if (ncol(m) < 3L) stop("zone distance matrix ", rel, " needs at least 3 columns",
+                         call. = FALSE)
+  if (ncol(m) == 3L) {
+    # long: zone_a, zone_b, km
+    ka <- zone_key(m[[1]]); kb <- zone_key(m[[2]])
+    km <- suppressWarnings(as.numeric(m[[3]]))
+    keys <- sort(unique(stats::na.omit(c(ka, kb))))
+    D <- matrix(NA_real_, length(keys), length(keys), dimnames = list(keys, keys))
+    ok <- !is.na(ka) & !is.na(kb) & !is.na(km)
+    D[cbind(match(ka[ok], keys), match(kb[ok], keys))] <- km[ok]
+  } else {
+    # wide: zone names in column 1 and across the header
+    rk <- zone_key(m[[1]]); ck <- zone_key(names(m)[-1])
+    vals <- suppressWarnings(matrix(as.numeric(as.matrix(m[-1])), nrow = nrow(m)))
+    keys <- sort(unique(stats::na.omit(c(rk, ck))))
+    D <- matrix(NA_real_, length(keys), length(keys), dimnames = list(keys, keys))
+    ri <- match(rk, keys); ci <- match(ck, keys)
+    gi <- rep(seq_along(rk), times = length(ck))
+    gj <- rep(seq_along(ck), each = length(rk))
+    v  <- vals[cbind(gi, gj)]
+    ok <- !is.na(ri[gi]) & !is.na(ci[gj]) & !is.na(v)
+    D[cbind(ri[gi][ok], ci[gj][ok])] <- v[ok]
+  }
+  # Use the SHORTER of the two directions. Road routing is not symmetric (some
+  # zone pairs differ by hundreds of km depending on direction), and a gate
+  # should err towards comparing. A matrix filled in one triangle only, or with
+  # NA (no route) in one direction, also works this way.
+  D <- pmin(D, t(D), na.rm = TRUE)
+  diag(D) <- 0
+  top <- suppressWarnings(max(D, na.rm = TRUE))
+  say("on: pairs further apart than ", max_km, " km are not compared. Matrix ",
+      length(keys), " zones, largest distance ", round(top), " (km).")
+  if (is.finite(top) && top > 5000)
+    say("WARNING: the largest distance is over 5,000 -- is the matrix in metres, not km?")
+  list(D = D, keys = keys, max_km = max_km)
+}
+
+zone_gate_index <- function(gate, zones, label = "") {
+  if (is.null(gate)) return(NULL)
+  k <- zone_key(zones)
+  i <- match(k, gate$keys)
+  unk <- k[!is.na(k) & is.na(i)]
+  message("  [zone gate] ", label, ": ", sum(is.na(k)), " blank zone(s), ",
+          length(unk), " not in the matrix (", length(unique(unk)),
+          " distinct) -- these are always compared",
+          if (length(unk)) paste0("; e.g. ", paste(utils::head(unique(unk), 5),
+                                                   collapse = ", ")) else "")
+  i
+}
+
+zone_gate_pass <- function(gate, ia, ib) {
+  if (is.null(gate) || !length(ia)) return(rep(TRUE, length(ia)))
+  km <- gate$D[cbind(ia, ib)]
+  same <- !is.na(ia) & !is.na(ib) & ia == ib
+  same | is.na(km) | km <= gate$max_km
+}
+
+
+# -----------------------------
 # Health-zone geometry
 # -----------------------------
 # Moved here from identify_persons/0-build-zone-geo.R on 2026-09-10, and that
@@ -1390,6 +1488,7 @@ keep_objects <- c("keep_objects", "manifest", "setup_complete", "get_script_dir"
                   "resolve_latest_dhis2_linelist", "parse_dhis2_linelist_date",
                   "load_map_csv", "load_zone_aliases_csv", "apply_column_aliases",
                   "match_param", "match_params_json",
+                  "zone_key", "zone_gate_load", "zone_gate_index", "zone_gate_pass",
                   "ensure_zone_geo", "zone_geo_complete",
                   "dhis2_force_stems", "ct_force_stems",
                   ".NAME_TRANSLIT_FROM", ".NAME_TRANSLIT_TO",
